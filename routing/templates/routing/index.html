@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fuel Route Planner</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+  header { padding: 12px 16px; background: #14213d; color: #fff; }
+  header h1 { font-size: 18px; margin: 0 0 8px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; }
+  input { padding: 8px; border-radius: 6px; border: 1px solid #ccc; min-width: 200px; }
+  button { padding: 8px 16px; border: 0; border-radius: 6px; background: #fca311; font-weight: 600; cursor: pointer; }
+  #summary { padding: 10px 16px; background: #f4f4f4; font-size: 14px; white-space: pre-wrap; }
+  #map { flex: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⛽ Fuel Route Planner — cheapest stops, 500-mile range, 10 mpg</h1>
+  <form id="route-form">
+    <input name="start" placeholder="Start (e.g. Chicago, IL)" value="Chicago, IL" required>
+    <input name="finish" placeholder="Finish (e.g. Dallas, TX)" value="Dallas, TX" required>
+    <button type="submit">Plan route</button>
+  </form>
+</header>
+<div id="summary">Enter a start and finish anywhere in the USA.</div>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('map').setView([39.5, -98.35], 4);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+let layer = L.layerGroup().addTo(map);
+
+document.getElementById('route-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const summary = document.getElementById('summary');
+  summary.textContent = 'Planning…';
+  const params = new URLSearchParams(new FormData(e.target));
+  const resp = await fetch('/api/route/?' + params);
+  const data = await resp.json();
+  if (!resp.ok) { summary.textContent = 'Error: ' + data.error; return; }
+
+  layer.clearLayers();
+  const line = L.geoJSON(data.route.geometry, { style: { color: '#14213d', weight: 4 } }).addTo(layer);
+  L.marker([data.start.latitude, data.start.longitude]).addTo(layer)
+    .bindPopup('Start: ' + data.start.name);
+  L.marker([data.finish.latitude, data.finish.longitude]).addTo(layer)
+    .bindPopup('Finish: ' + data.finish.name);
+  data.fuel_plan.stops.forEach((s, i) => {
+    L.circleMarker([s.latitude, s.longitude], { radius: 8, color: '#b3001b', fillOpacity: 0.8 })
+      .addTo(layer)
+      .bindPopup(`<b>Stop ${i + 1}: ${s.name}</b><br>${s.city}, ${s.state} · mile ${s.mile_marker}` +
+                 `<br>$${s.price_per_gallon}/gal · buy ${s.gallons_bought} gal · $${s.cost}`);
+  });
+  map.fitBounds(line.getBounds(), { padding: [30, 30] });
+
+  const stops = data.fuel_plan.stops.map((s, i) =>
+    `  ${i + 1}. mile ${s.mile_marker} — ${s.name}, ${s.city}, ${s.state}: ` +
+    `$${s.price_per_gallon}/gal, buy ${s.gallons_bought} gal ($${s.cost})`).join('\n');
+  summary.textContent =
+    `${data.route.distance_miles} miles · ${data.route.duration_hours} h driving · ` +
+    `${data.fuel_plan.stop_count} fuel stop(s)\n` +
+    `Total fuel: ${data.fuel_plan.total_gallons_bought} gal = $${data.fuel_plan.total_fuel_cost}` +
+    (stops ? `\n${stops}` : '\nNo en-route stops needed.') +
+    `\n(${data.meta.external_calls} external API call(s), ${data.meta.response_time_ms} ms)`;
+});
+</script>
+</body>
+</html>
