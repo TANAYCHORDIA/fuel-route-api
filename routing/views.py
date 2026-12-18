@@ -10,6 +10,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 from redis.exceptions import RedisError
 
 from .services import external, geometry as geometry_service, optimizer, stations
+from .services.navigation import google_maps_legs
 
 
 def _float_param(params, name, default, *, minimum=None, maximum=None):
@@ -176,6 +177,13 @@ def route_api(request):
                 "total_fuel_cost": _round(plan.total_fuel_cost),
                 "total_distance_driven_miles": _round(plan.total_distance_driven_miles, 1),
                 "fuel_remaining_gallons": _round(plan.fuel_remaining_gallons),
+            },
+            "navigation": {
+                "google_maps_legs": google_maps_legs(
+                    (start_lat, start_lon, start_name),
+                    (finish_lat, finish_lon, finish_name),
+                    plan.stops,
+                ),
             },
             "meta": {
                 **stats,

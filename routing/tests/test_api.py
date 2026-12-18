@@ -144,6 +144,9 @@ class ApiTests(SimpleTestCase):
         self.assertEqual(data["fuel_plan"]["initial_fill_price_source"]["distance_miles"], 0.2)
         self.assertEqual(data["fuel_plan"]["total_gallons_bought"], 50.0)
         self.assertEqual(data["fuel_plan"]["total_fuel_cost"], 150.0)
+        navigation = data["navigation"]["google_maps_legs"]
+        self.assertEqual(len(navigation), 1)
+        self.assertTrue(navigation[0]["url"].startswith("https://www.google.com/maps/dir/?"))
 
     def test_health(self):
         resp = self.client.get("/api/health/")

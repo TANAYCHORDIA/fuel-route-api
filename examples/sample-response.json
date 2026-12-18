@@ -2018,6 +2018,15 @@
     "total_distance_driven_miles": 970.8,
     "fuel_remaining_gallons": 0.0
   },
+  "navigation": {
+    "google_maps_legs": [
+      {
+        "url": "https://www.google.com/maps/dir/?api=1&origin=41.875562%2C-87.624421&destination=32.776272%2C-96.796856&travelmode=driving&dir_action=navigate&waypoints=HUCKS+FOOD+%26+FUEL+%23379%2C+I-57%2C+EXIT+53%2C+Marion%2C+IL%2C+USA%7CEXTRA+MILE+TRUCK+STOP%2C+I-30+EXIT+208%2C+Hooks%2C+TX%2C+USA",
+        "origin_name": "Chicago, South Chicago Township, Cook County, Illinois, United States",
+        "destination_name": "Dallas, Dallas County, Texas, United States"
+      }
+    ]
+  },
   "meta": {
     "geocode_calls": 2,
     "routing_calls": 1,

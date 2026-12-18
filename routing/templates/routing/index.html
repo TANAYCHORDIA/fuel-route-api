@@ -35,6 +35,8 @@
   #fuel-toggle { padding: 5px 10px; border: 1px solid #8a98ad; background: #fff; color: inherit; white-space: nowrap; }
   #fuel-content { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 16px; font-size: 14px; }
   #fuel-content p, #fuel-content ol { margin: 8px 0; }
+  #google-maps-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  #google-maps-links a { padding: 5px 9px; border: 1px solid #8a98ad; border-radius: 5px; color: #174e91; overflow-wrap: anywhere; }
   #fuel-stops { padding-inline-start: 22px; }
   #fuel-stops li { padding: 6px 0; overflow-wrap: anywhere; }
   #fuel-stops li + li { border-top: 1px solid #e2e7ef; }
@@ -61,6 +63,10 @@
       </label>
     </div>
     <div id="fuel-content" tabindex="0" role="region" aria-labelledby="fuel-heading">
+      <nav aria-label="Google Maps directions">
+        <div id="google-maps-links"></div>
+        <p id="google-maps-note"></p>
+      </nav>
       <p id="fuel-initial"></p>
       <ol id="fuel-stops"></ol>
       <p id="fuel-note"></p>
@@ -103,6 +109,23 @@ const resizeControl = document.getElementById('fuel-resize');
 const size = document.getElementById('fuel-size');
 const fuelContent = document.getElementById('fuel-content');
 const stopList = document.getElementById('fuel-stops');
+const navigationLinks = document.getElementById('google-maps-links');
+const navigationNote = document.getElementById('google-maps-note');
+
+function renderNavigation(legs) {
+  navigationLinks.replaceChildren(...legs.map((leg, index) => {
+    const link = document.createElement('a');
+    link.href = leg.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = legs.length === 1
+      ? 'Open in Google Maps'
+      : `Google Maps part ${index + 1} of ${legs.length} · to ${leg.destination_name}`;
+    return link;
+  }));
+  const note = legs.length > 1 ? 'Open each part in order. ' : '';
+  navigationNote.textContent = note + 'Google Maps recalculates directions. Check the planned fuel stops before driving.';
+}
 
 toggle.addEventListener('click', () => {
   const expanded = panel.dataset.expanded !== 'true';
@@ -187,6 +210,7 @@ document.getElementById('route-form').addEventListener('submit', async (e) => {
   document.getElementById('fuel-note').textContent = stops.length
     ? 'Detour distances are estimates.'
     : 'No en-route stops needed.';
+  renderNavigation(data.navigation.google_maps_legs);
   const count = data.fuel_plan.stop_count;
   panelHeading.textContent =
     `${count} fuel ${count === 1 ? 'stop' : 'stops'} · $${data.fuel_plan.total_fuel_cost.toFixed(2)} total`;

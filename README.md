@@ -52,6 +52,20 @@ and visible attribution. The basemap requires a WebGL-capable browser and
 loads directly from OpenFreeMap. The route line and fuel stops remain
 available if the background fails to load. [OpenFreeMap quick start](https://openfreemap.org/quick_start/)
 
+## Open a trip in Google Maps
+
+After planning a trip, open **Open in Google Maps** in the fuel panel.
+Google Maps opens the driving directions in the app when supported, or in
+the browser. Long trips show numbered links. Open them in order, starting
+each new part at the previous part's final fuel stop.
+
+The API returns the ordered links in `navigation.google_maps_legs`. Each
+link has up to three intermediate fuel stops for mobile browser support.
+Links use verified station coordinates when available and otherwise try
+the station's name and address. Google Maps calculates the road directions
+between those locations. The route line, fuel prices, and cost estimates
+remain in the fuel planner. [Google Maps directions URL documentation](https://developers.google.com/maps/documentation/urls/get-started#directions-action)
+
 ## API
 
 ### `GET /api/route/`
