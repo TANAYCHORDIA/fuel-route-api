@@ -1,9 +1,13 @@
 import json
+import math
 import time
 
 from django.http import JsonResponse
 from django.shortcuts import render
+from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods
+from redis.exceptions import RedisError
 
 from .services import external, geometry as geometry_service, optimizer, stations
 
@@ -14,8 +18,10 @@ def _float_param(params, name, default, *, minimum=None, maximum=None):
         return default
     try:
         value = float(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError(f"{name} must be a number")
+    if isinstance(raw, bool) or not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number")
     if minimum is not None and value < minimum:
         raise ValueError(f"{name} must be at least {minimum}")
     if maximum is not None and value > maximum:
@@ -28,65 +34,79 @@ def _round(value, places=2):
 
 
 @require_GET
+@never_cache
 def index(request):
     return render(request, "routing/index.html")
 
 
 @require_GET
 def health(request):
-    station_list, _ = stations.load_stations()
+    try:
+        station_list, _ = stations.load_stations()
+    except stations.StationDataUnavailable as exc:
+        return JsonResponse({"status": "unavailable", "error": str(exc)}, status=503)
     return JsonResponse({"status": "ok", "stations_loaded": len(station_list)})
 
 
+@csrf_exempt  # This read-only endpoint does not use credentials or session state.
 @require_http_methods(["GET", "POST"])
 def route_api(request):
     """GET /api/route/?start=Chicago, IL&finish=St. Louis, MO
     POST /api/route/  {"start": "...", "finish": "..."}
 
     start/finish accept a US place name or "lat,lon" coordinates.
-    Optional: range_miles (500), mpg (10), initial_fuel_gallons (0),
-    max_detour_miles (20).
+    Optional: range_miles (500), mpg (10), max_detour_miles (20).
     """
     started = time.perf_counter()
     if request.method == "POST":
         try:
             params = json.loads(request.body or b"{}")
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             return JsonResponse({"error": "Request body must be valid JSON."}, status=400)
+        if not isinstance(params, dict):
+            return JsonResponse({"error": "Request body must be a JSON object."}, status=400)
     else:
         params = request.GET
 
-    start = str(params.get("start") or "").strip()
-    finish = str(params.get("finish") or "").strip()
-    if not start or not finish:
-        return JsonResponse(
-            {"error": "Both 'start' and 'finish' are required (place name or 'lat,lon')."},
-            status=400,
-        )
     try:
+        places = []
+        for name in ("start", "finish"):
+            value = params.get(name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a place name or 'lat,lon'.")
+            if len(value.strip()) > 256:
+                raise ValueError(f"{name} must be at most 256 characters.")
+            places.append(value.strip())
+        start, finish = places
         range_miles = _float_param(params, "range_miles", 500.0, minimum=10, maximum=2000)
         mpg = _float_param(params, "mpg", 10.0, minimum=1, maximum=100)
-        initial_fuel = _float_param(params, "initial_fuel_gallons", 0.0, minimum=0)
         max_detour = _float_param(params, "max_detour_miles", 20.0, minimum=0, maximum=100)
     except ValueError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
 
     stats = {"geocode_calls": 0, "routing_calls": 0, "cache_hits": 0}
     try:
+        stations.load_stations()
         start_lat, start_lon, start_name = external.geocode(start, stats)
         finish_lat, finish_lon, finish_name = external.geocode(finish, stats)
         distance_miles, duration_seconds, geometry = external.fetch_route(
             start_lat, start_lon, finish_lat, finish_lon, stats
         )
         candidates = stations.candidates_along_route(geometry, distance_miles, max_detour)
+        quote = stations.initial_fuel_quote(start_lat, start_lon)
         plan = optimizer.plan_fuel(
             candidates,
             distance_miles,
             range_miles=range_miles,
             mpg=mpg,
-            initial_fuel_gallons=initial_fuel,
-            start_fuel_price=stations.initial_fuel_price(start_lat, start_lon),
+            start_fuel_price=quote.station.price_per_gallon,
         )
+    except stations.StationDataUnavailable as exc:
+        return JsonResponse({"error": str(exc)}, status=503)
+    except external.GeocodingBusy as exc:
+        return JsonResponse({"error": str(exc)}, status=503, headers={"Retry-After": "1"})
+    except RedisError:
+        return JsonResponse({"error": "The route cache is temporarily unavailable."}, status=503)
     except external.PlaceNotFound as exc:
         return JsonResponse({"error": str(exc)}, status=422)
     except optimizer.InfeasibleRoute as exc:
@@ -107,6 +127,7 @@ def route_api(request):
                 "state": station.state,
                 "latitude": station.latitude,
                 "longitude": station.longitude,
+                "coordinate_source": station.coordinate_source,
                 "mile_marker": _round(stop.mile_marker, 1),
                 "detour_miles_one_way": _round(stop.detour_miles, 1),
                 "price_per_gallon": _round(stop.price_per_gallon, 3),
@@ -135,11 +156,20 @@ def route_api(request):
                 "range_miles": range_miles,
                 "mpg": mpg,
                 "tank_capacity_gallons": _round(range_miles / mpg),
-                "initial_fuel_gallons": initial_fuel,
+                "initial_fuel_gallons": _round(plan.initial_fill_gallons),
             },
             "fuel_plan": {
                 "initial_fill_gallons": _round(plan.initial_fill_gallons),
                 "initial_fill_cost": _round(plan.initial_fill_cost),
+                "initial_fill_price_source": {
+                    "station_name": quote.station.name,
+                    "city": quote.station.city,
+                    "state": quote.station.state,
+                    "price_per_gallon": _round(quote.station.price_per_gallon, 4),
+                    "distance_miles": _round(quote.distance_miles, 1),
+                    "coordinate_source": quote.station.coordinate_source,
+                    "used_nearest_fallback": quote.used_nearest_fallback,
+                },
                 "stops": stops,
                 "stop_count": len(stops),
                 "total_gallons_bought": _round(plan.total_gallons_bought),

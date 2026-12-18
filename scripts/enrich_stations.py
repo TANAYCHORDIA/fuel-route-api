@@ -16,6 +16,7 @@ Usage:
 import argparse
 import csv
 import io
+import math
 import re
 import sys
 import unicodedata
@@ -75,12 +76,28 @@ def load_geonames_cities(zip_bytes: bytes) -> dict:
     return cities
 
 
+def load_station_coordinates(path):
+    if path is None:
+        return {}
+    coordinates = {}
+    with open(path, newline="", encoding="utf-8-sig") as source:
+        for row in csv.DictReader(source):
+            station_id = row["opis_id"].strip()
+            lat, lon = float(row["latitude"]), float(row["longitude"])
+            if not station_id or station_id in coordinates or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError(f"Invalid or duplicate station coordinate for {station_id!r}")
+            coordinates[station_id] = lat, lon
+    return coordinates
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--geonames", help="Path to a local GeoNames US.zip (downloaded if omitted)")
     parser.add_argument("--input", default="data/fuel-prices-for-be-assessment.csv")
     parser.add_argument("--output", default="data/stations.csv")
+    parser.add_argument("--station-coordinates", help="Verified CSV with opis_id,latitude,longitude")
     args = parser.parse_args()
+    station_coordinates = load_station_coordinates(args.station_coordinates)
 
     if args.geonames:
         zip_bytes = Path(args.geonames).read_bytes()
@@ -108,7 +125,11 @@ def main() -> int:
             cities.get((norm(city), state))
             or cities.get((norm(city).replace(" ", ""), state))
         )
-        if hit:
+        station_id = row["OPIS Truckstop ID"].strip()
+        if station_id in station_coordinates:
+            lat, lon = station_coordinates[station_id]
+            source = "verified_station"
+        elif hit:
             lat, lon, source = hit[0], hit[1], "geonames_city_centroid"
         elif (city.lower(), state) in MANUAL_OVERRIDES:
             lat, lon = MANUAL_OVERRIDES[(city.lower(), state)]
@@ -117,9 +138,11 @@ def main() -> int:
             skipped_no_coords += 1
             continue
         price = float(row["Retail Price"])
+        if not math.isfinite(price) or price <= 0:
+            raise ValueError(f"Invalid retail price for {station_id!r}")
         key = (norm(row["Address"]), norm(city), state)
         record = {
-            "opis_id": row["OPIS Truckstop ID"].strip(),
+            "opis_id": station_id,
             "name": row["Truckstop Name"].strip(),
             "address": row["Address"].strip(),
             "city": city,

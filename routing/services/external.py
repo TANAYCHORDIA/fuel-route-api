@@ -13,16 +13,22 @@ OSRM_BASE_URL / NOMINATIM_BASE_URL at self-hosted instances.
 """
 import hashlib
 import json
+import math
 import re
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
 from django.conf import settings
 from django.core.cache import cache
 
-_COORD_RE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
-# Rough USA bounding box (includes Alaska, Hawaii, Puerto Rico).
-_US_BBOX = (17.0, 72.0, -180.0, -65.0)  # min_lat, max_lat, min_lon, max_lon
+from .boundary import is_us_coordinate
+
+_NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+_COORD_RE = re.compile(rf"^\s*({_NUMBER})\s*,\s*({_NUMBER})\s*$")
+_US_COUNTRY_CODES = "us,pr,gu,vi,as,mp"
+_PUBLIC_NOMINATIM_HOST = "nominatim.openstreetmap.org"
 
 
 class UpstreamError(Exception):
@@ -33,15 +39,45 @@ class PlaceNotFound(Exception):
     pass
 
 
-def _get_json(url):
+class GeocodingBusy(Exception):
+    pass
+
+
+def _wait_for_geocoding_slot(cache_key):
+    if urllib.parse.urlsplit(settings.NOMINATIM_BASE_URL).hostname != _PUBLIC_NOMINATIM_HOST:
+        return None
+    deadline = time.monotonic() + 3
+    while True:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+        if cache.add("nominatim:request-slot", True, timeout=1):
+            return cache.get(cache_key)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise GeocodingBusy("The geocoding service is busy. Try again shortly.")
+        time.sleep(min(0.1, remaining))
+
+
+def _get_json(url, *, route=False):
     request = urllib.request.Request(
         url, headers={"User-Agent": settings.EXTERNAL_USER_AGENT, "Accept": "application/json"}
     )
     try:
         with urllib.request.urlopen(request, timeout=settings.EXTERNAL_TIMEOUT_SECONDS) as resp:
             return json.loads(resp.read().decode("utf-8"))
-    except Exception as exc:  # URLError, HTTPError, timeout, bad JSON
-        raise UpstreamError(f"External service request failed: {exc}") from exc
+    except urllib.error.HTTPError as exc:
+        with exc:
+            if route and exc.code == 400:
+                try:
+                    payload = json.loads(exc.read())
+                except ValueError:
+                    payload = None
+                if isinstance(payload, dict) and payload.get("code") in ("NoRoute", "NoSegment"):
+                    raise PlaceNotFound("No driving route found between those locations.") from exc
+        raise UpstreamError("The external map service returned an error.") from exc
+    except (OSError, ValueError) as exc:
+        raise UpstreamError("The external map service returned no usable response.") from exc
 
 
 def parse_coordinates(text):
@@ -55,43 +91,50 @@ def parse_coordinates(text):
     return lat, lon
 
 
-def _check_in_usa(lat, lon, label):
-    min_lat, max_lat, min_lon, max_lon = _US_BBOX
-    if not (min_lat <= lat <= max_lat and min_lon <= lon <= max_lon):
-        raise PlaceNotFound(f"{label} appears to be outside the USA: {lat}, {lon}")
-
-
 def geocode(place, stats):
     """Place name -> (lat, lon, display_name). Cached; counts real calls."""
     coords = parse_coordinates(place)
     if coords:
-        _check_in_usa(coords[0], coords[1], place)
+        if not is_us_coordinate(*coords):
+            raise PlaceNotFound("Coordinates are outside the supported U.S. boundaries.")
         return coords[0], coords[1], place
 
-    cache_key = "geocode:" + hashlib.sha1(" ".join(place.lower().split()).encode()).hexdigest()
+    query_key = settings.NOMINATIM_BASE_URL + "|" + " ".join(place.lower().split())
+    cache_key = "geocode:v2:" + hashlib.sha256(query_key.encode()).hexdigest()
     cached = cache.get(cache_key)
-    if cached:
+    if cached is None:
+        cached = _wait_for_geocoding_slot(cache_key)
+    if cached is not None:
         stats["cache_hits"] += 1
         return cached
 
-    query = urllib.parse.urlencode(
-        {"q": place, "format": "jsonv2", "limit": 1, "countrycodes": "us"}
-    )
+    query = urllib.parse.urlencode({
+        "q": place, "format": "jsonv2", "limit": 1,
+        "countrycodes": _US_COUNTRY_CODES, "addressdetails": 1,
+    })
     stats["geocode_calls"] += 1
     results = _get_json(f"{settings.NOMINATIM_BASE_URL}/search?{query}")
-    if not results:
+    if results == []:
         raise PlaceNotFound(f"Could not find a US location matching {place!r}")
-    top = results[0]
-    result = (float(top["lat"]), float(top["lon"]), top.get("display_name", place))
-    _check_in_usa(result[0], result[1], place)
+    try:
+        top = results[0]
+        lat, lon = float(top["lat"]), float(top["lon"])
+        display_name, country = top["display_name"], top["address"]["country_code"]
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180 and isinstance(display_name, str)):
+            raise ValueError
+    except (IndexError, KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise UpstreamError("The geocoding service returned an invalid location.") from exc
+    if country not in _US_COUNTRY_CODES.split(","):
+        raise PlaceNotFound("The geocoded location is outside the USA.")
+    result = (lat, lon, display_name)
     cache.set(cache_key, result, timeout=settings.EXTERNAL_CACHE_SECONDS)
     return result
 
 
 def fetch_route(start_lat, start_lon, finish_lat, finish_lon, stats):
     """One OSRM call -> (distance_miles, duration_seconds, [(lon, lat), ...])."""
-    cache_key = "route:" + hashlib.sha1(
-        f"{start_lat:.5f},{start_lon:.5f};{finish_lat:.5f},{finish_lon:.5f}".encode()
+    cache_key = "route:v2:" + hashlib.sha256(
+        f"{settings.OSRM_BASE_URL}|{start_lat},{start_lon};{finish_lat},{finish_lon}".encode()
     ).hexdigest()
     cached = cache.get(cache_key)
     if cached:
@@ -103,14 +146,25 @@ def fetch_route(start_lat, start_lon, finish_lat, finish_lon, stats):
         {"overview": "full", "geometries": "geojson", "steps": "false"}
     )
     stats["routing_calls"] += 1
-    payload = _get_json(f"{settings.OSRM_BASE_URL}/route/v1/driving/{coords}?{query}")
-    if payload.get("code") != "Ok" or not payload.get("routes"):
+    payload = _get_json(f"{settings.OSRM_BASE_URL}/route/v1/driving/{coords}?{query}", route=True)
+    if isinstance(payload, dict) and payload.get("code") in ("NoRoute", "NoSegment"):
         raise PlaceNotFound("No driving route found between those locations.")
-    route = payload["routes"][0]
-    result = (
-        route["distance"] / 1609.344,  # metres -> miles
-        route["duration"],
-        [tuple(point) for point in route["geometry"]["coordinates"]],
-    )
+    try:
+        if payload["code"] != "Ok":
+            raise ValueError
+        route = payload["routes"][0]
+        distance = float(route["distance"]) / 1609.344
+        duration = float(route["duration"])
+        geometry = [(float(lon), float(lat)) for lon, lat in route["geometry"]["coordinates"]]
+        if not (
+            math.isfinite(distance) and distance >= 0
+            and math.isfinite(duration) and duration >= 0
+            and len(geometry) >= 2
+            and all(-180 <= lon <= 180 and -90 <= lat <= 90 for lon, lat in geometry)
+        ):
+            raise ValueError
+    except (IndexError, KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise UpstreamError("The routing service returned an invalid route.") from exc
+    result = (distance, duration, geometry)
     cache.set(cache_key, result, timeout=settings.EXTERNAL_CACHE_SECONDS)
     return result

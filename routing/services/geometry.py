@@ -73,4 +73,4 @@ def simplify_polyline(coords, step_miles=2.0):
     needs the shape. Candidate search still uses the full geometry.
     """
     points, _ = resample_polyline(coords, step_miles=step_miles)
-    return points
+    return points if len(points) >= 2 else list(coords)

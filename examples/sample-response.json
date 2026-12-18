@@ -1964,11 +1964,20 @@
     "range_miles": 500.0,
     "mpg": 10.0,
     "tank_capacity_gallons": 50.0,
-    "initial_fuel_gallons": 0.0
+    "initial_fuel_gallons": 50.0
   },
   "fuel_plan": {
-    "initial_fill_gallons": 32.0,
-    "initial_fill_cost": 97.89,
+    "initial_fill_gallons": 50.0,
+    "initial_fill_cost": 152.95,
+    "initial_fill_price_source": {
+      "station_name": "Gulf",
+      "city": "Bensenville",
+      "state": "IL",
+      "price_per_gallon": 3.059,
+      "distance_miles": 17.1,
+      "coordinate_source": "geonames_city_centroid",
+      "used_nearest_fallback": false
+    },
     "stops": [
       {
         "name": "HUCKS FOOD & FUEL #379",
@@ -1977,13 +1986,14 @@
         "state": "IL",
         "latitude": 37.73061,
         "longitude": -88.93313,
-        "mile_marker": 316.8,
-        "detour_miles_one_way": 1.4,
+        "coordinate_source": "geonames_city_centroid",
+        "mile_marker": 315.1,
+        "detour_miles_one_way": 1.3,
         "price_per_gallon": 2.929,
-        "gallons_bought": 49.0,
-        "cost": 143.52,
-        "fuel_on_arrival_gallons": 0.2,
-        "fuel_on_departure_gallons": 49.2
+        "gallons_bought": 30.72,
+        "cost": 89.98,
+        "fuel_on_arrival_gallons": 18.36,
+        "fuel_on_departure_gallons": 49.08
       },
       {
         "name": "EXTRA MILE TRUCK STOP",
@@ -1992,19 +2002,20 @@
         "state": "TX",
         "latitude": 33.46623,
         "longitude": -94.28853,
+        "coordinate_source": "geonames_city_centroid",
         "mile_marker": 804.1,
-        "detour_miles_one_way": 0.6,
+        "detour_miles_one_way": 0.5,
         "price_per_gallon": 2.817,
-        "gallons_bought": 16.0,
-        "cost": 45.08,
-        "fuel_on_arrival_gallons": 0.4,
-        "fuel_on_departure_gallons": 16.4
+        "gallons_bought": 16.36,
+        "cost": 46.1,
+        "fuel_on_arrival_gallons": 0.0,
+        "fuel_on_departure_gallons": 16.36
       }
     ],
     "stop_count": 2,
-    "total_gallons_bought": 97.0,
-    "total_fuel_cost": 286.49,
-    "total_distance_driven_miles": 971.1,
+    "total_gallons_bought": 97.08,
+    "total_fuel_cost": 289.03,
+    "total_distance_driven_miles": 970.8,
     "fuel_remaining_gallons": 0.0
   },
   "meta": {
@@ -2012,8 +2023,8 @@
     "routing_calls": 1,
     "cache_hits": 0,
     "external_calls": 3,
-    "candidate_stations_considered": 60,
-    "response_time_ms": 3041,
+    "candidate_stations_considered": 135,
+    "response_time_ms": 96,
     "attribution": "Route and geocoding \u00a9 OpenStreetMap contributors (ODbL), via OSRM and Nominatim. Station city coordinates: GeoNames (CC-BY)."
   }
 }

@@ -25,6 +25,7 @@ class Station:
     price_per_gallon: float
     latitude: float
     longitude: float
+    coordinate_source: str = "unknown"
 
 
 @dataclass
@@ -34,25 +35,47 @@ class Candidate:
     detour_miles: float  # one-way distance from route to station (approx.)
 
 
+@dataclass(frozen=True)
+class InitialFuelQuote:
+    station: Station
+    distance_miles: float
+    used_nearest_fallback: bool
+
+
+class StationDataUnavailable(Exception):
+    """The configured station dataset cannot provide a fuel quote."""
+
+
 @lru_cache(maxsize=1)
 def load_stations():
     path = settings.FUEL_STATIONS_CSV
-    with open(path, newline="", encoding="utf-8") as fh:
-        stations = [
-            Station(
-                opis_id=row["opis_id"],
-                name=row["name"],
-                address=row["address"],
-                city=row["city"],
-                state=row["state"],
-                price_per_gallon=float(row["price_per_gallon"]),
-                latitude=float(row["latitude"]),
-                longitude=float(row["longitude"]),
-            )
-            for row in csv.DictReader(fh)
-        ]
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as fh:
+            stations = [
+                Station(
+                    opis_id=row["opis_id"],
+                    name=row["name"],
+                    address=row["address"],
+                    city=row["city"],
+                    state=row["state"],
+                    price_per_gallon=float(row["price_per_gallon"]),
+                    latitude=float(row["latitude"]),
+                    longitude=float(row["longitude"]),
+                    coordinate_source=row.get("coordinate_source") or "unknown",
+                )
+                for row in csv.DictReader(fh)
+            ]
+    except (csv.Error, OSError, KeyError, TypeError, ValueError) as exc:
+        raise StationDataUnavailable("The fuel-price dataset could not be loaded.") from exc
+    if not stations:
+        raise StationDataUnavailable("No fuel-price data is available.")
     grid = {}
     for station in stations:
+        if not (
+            math.isfinite(station.price_per_gallon) and station.price_per_gallon > 0
+            and -90 <= station.latitude <= 90 and -180 <= station.longitude <= 180
+        ):
+            raise StationDataUnavailable("The fuel-price dataset contains invalid station data.")
         key = (math.floor(station.latitude), math.floor(station.longitude))
         grid.setdefault(key, []).append(station)
     return stations, grid
@@ -77,15 +100,19 @@ def stations_near_point(lat, lon, radius_miles):
     ]
 
 
-def initial_fuel_price(lat, lon):
+def initial_fuel_quote(lat, lon):
     """Price of the initial fill: cheapest station within 25 miles of the
     start, falling back to the nearest station at any distance."""
+    def distance(station):
+        return haversine_miles(lat, lon, station.latitude, station.longitude)
+
     nearby = stations_near_point(lat, lon, 25.0)
     if nearby:
-        return min(s.price_per_gallon for s in nearby)
+        station = min(nearby, key=lambda s: (s.price_per_gallon, distance(s)))
+        return InitialFuelQuote(station, distance(station), False)
     stations, _ = load_stations()
-    nearest = min(stations, key=lambda s: haversine_miles(lat, lon, s.latitude, s.longitude))
-    return nearest.price_per_gallon
+    station = min(stations, key=distance)
+    return InitialFuelQuote(station, distance(station), True)
 
 
 def candidates_along_route(route_coords, route_distance_miles, max_detour_miles):
@@ -141,26 +168,4 @@ def candidates_along_route(route_coords, route_distance_miles, max_detour_miles)
             < cheapest_by_location[key].station.price_per_gallon
         ):
             cheapest_by_location[key] = cand
-    candidates = sorted(cheapest_by_location.values(), key=lambda c: c.mile_marker)
-    return _prune(candidates)
-
-
-def _prune(candidates, bucket_miles=20.0):
-    """Bound optimiser input without creating fuel gaps: in each 20-mile
-    bucket keep the Pareto frontier on (price, detour) plus the closest
-    station. A station that is both pricier and further off-route than a
-    neighbour in the same bucket is never the optimal stop."""
-    buckets = {}
-    for cand in candidates:
-        buckets.setdefault(int(cand.mile_marker // bucket_miles), []).append(cand)
-    kept = {}
-    for bucket in buckets.values():
-        frontier = []
-        best_detour = float("inf")
-        for cand in sorted(bucket, key=lambda c: c.station.price_per_gallon):
-            if cand.detour_miles < best_detour:
-                frontier.append(cand)
-                best_detour = cand.detour_miles
-        for cand in frontier[:4] + [min(bucket, key=lambda c: c.detour_miles)]:
-            kept[id(cand)] = cand
-    return sorted(kept.values(), key=lambda c: c.mile_marker)
+    return sorted(cheapest_by_location.values(), key=lambda c: c.mile_marker)

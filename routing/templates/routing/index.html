@@ -5,68 +5,198 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fuel Route Planner</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.css">
+<script type="importmap">
+  {
+    "imports": {
+      "leaflet": "https://unpkg.com/leaflet@1.9.4/dist/leaflet-src.esm.js",
+      "maplibre-gl": "https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.mjs"
+    }
+  }
+</script>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+  body { font-family: system-ui, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
   header { padding: 12px 16px; background: #14213d; color: #fff; }
   header h1 { font-size: 18px; margin: 0 0 8px; }
   form { display: flex; gap: 8px; flex-wrap: wrap; }
-  input { padding: 8px; border-radius: 6px; border: 1px solid #ccc; min-width: 200px; }
+  input { padding: 8px; border-radius: 6px; border: 1px solid #ccc; min-width: 0; width: min(100%, 230px); box-sizing: border-box; }
   button { padding: 8px 16px; border: 0; border-radius: 6px; background: #fca311; font-weight: 600; cursor: pointer; }
-  #summary { padding: 10px 16px; background: #f4f4f4; font-size: 14px; white-space: pre-wrap; }
-  #map { flex: 1; }
+  #summary { padding: 8px 16px; background: #f4f4f4; font-size: 14px; }
+  #workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #map { flex: 1; min-height: 0; }
+  #basemap-status { margin: 0; padding: 6px 16px; color: #41516a; font-size: 14px; }
+  #fuel-panel:not([hidden]) { display: flex; flex-direction: column; }
+  #fuel-panel { box-sizing: border-box; min-height: 0; max-height: 55%; background: #fff; border-top: 1px solid #ccd3df; color: #14213d; }
+  #fuel-panel[data-expanded="true"] { height: var(--panel-height, 34%); }
+  #fuel-toolbar { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 16px; background: #f4f6f9; font-size: 14px; }
+  #fuel-heading { flex: 1 1 190px; margin: 0; font-size: inherit; }
+  #fuel-resize:not([hidden]) { display: flex; align-items: center; gap: 7px; margin: 0; }
+  #fuel-size { width: clamp(70px, 16vw, 145px); margin: 0; padding: 0; cursor: ew-resize; accent-color: #1b5daa; }
+  #fuel-toggle { padding: 5px 10px; border: 1px solid #8a98ad; background: #fff; color: inherit; white-space: nowrap; }
+  #fuel-content { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 16px; font-size: 14px; }
+  #fuel-content p, #fuel-content ol { margin: 8px 0; }
+  #fuel-stops { padding-inline-start: 22px; }
+  #fuel-stops li { padding: 6px 0; overflow-wrap: anywhere; }
+  #fuel-stops li + li { border-top: 1px solid #e2e7ef; }
+  #fuel-stops span { display: block; color: #41516a; }
 </style>
 </head>
 <body>
 <header>
   <h1>⛽ Fuel Route Planner — cheapest stops, 500-mile range, 10 mpg</h1>
   <form id="route-form">
-    <input name="start" placeholder="Start (e.g. Chicago, IL)" value="Chicago, IL" required>
-    <input name="finish" placeholder="Finish (e.g. Dallas, TX)" value="Dallas, TX" required>
+    <input name="start" aria-label="Start" placeholder="Start (e.g. Chicago, IL)" value="Chicago, IL" required>
+    <input name="finish" aria-label="Finish" placeholder="Finish (e.g. Dallas, TX)" value="Dallas, TX" required>
     <button type="submit">Plan route</button>
   </form>
 </header>
-<div id="summary">Enter a start and finish anywhere in the USA.</div>
-<div id="map"></div>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script>
-const map = L.map('map').setView([39.5, -98.35], 4);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-}).addTo(map);
+<div id="summary" role="status">Enter a start and finish anywhere in the USA.</div>
+<main id="workspace">
+  <section id="fuel-panel" aria-labelledby="fuel-heading" data-expanded="true" hidden>
+    <div id="fuel-toolbar">
+      <h2 id="fuel-heading">Fuel stops and prices</h2>
+      <button id="fuel-toggle" type="button" aria-controls="fuel-content" aria-expanded="true">Minimize stops</button>
+      <label id="fuel-resize">Panel size
+        <input id="fuel-size" type="range" min="20" max="55" value="34" aria-controls="fuel-content">
+      </label>
+    </div>
+    <div id="fuel-content" tabindex="0" role="region" aria-labelledby="fuel-heading">
+      <p id="fuel-initial"></p>
+      <ol id="fuel-stops"></ol>
+      <p id="fuel-note"></p>
+    </div>
+  </section>
+  <p id="basemap-status" role="status" hidden>Background map unavailable. You can still plan and view routes.</p>
+  <div id="map"></div>
+</main>
+<script type="module">
+import * as L from 'leaflet';
+
+const map = L.map('map', { minZoom: 1, maxZoom: 19 }).setView([39.5, -98.35], 4);
+const basemapStatus = document.getElementById('basemap-status');
+async function addBasemap() {
+  try {
+    const { maplibreGL } = await import('https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/dist/leaflet-maplibre-gl.mjs');
+    const background = maplibreGL({ style: 'https://tiles.openfreemap.org/styles/liberty' }).addTo(map);
+    const renderer = background.getMaplibreMap();
+    let loaded = false;
+    renderer.on('error', () => {
+      if (!loaded) basemapStatus.hidden = false;
+    });
+    renderer.once('load', () => {
+      loaded = true;
+      basemapStatus.hidden = true;
+    });
+  } catch {
+    basemapStatus.hidden = false;
+  }
+}
+addBasemap();
+
 let layer = L.layerGroup().addTo(map);
+let activeRequest;
+
+const panel = document.getElementById('fuel-panel');
+const panelHeading = document.getElementById('fuel-heading');
+const toggle = document.getElementById('fuel-toggle');
+const resizeControl = document.getElementById('fuel-resize');
+const size = document.getElementById('fuel-size');
+const fuelContent = document.getElementById('fuel-content');
+const stopList = document.getElementById('fuel-stops');
+
+toggle.addEventListener('click', () => {
+  const expanded = panel.dataset.expanded !== 'true';
+  panel.dataset.expanded = expanded;
+  toggle.setAttribute('aria-expanded', expanded);
+  toggle.textContent = expanded ? 'Minimize stops' : 'Show stops';
+  resizeControl.hidden = fuelContent.hidden = !expanded;
+});
+
+size.addEventListener('input', () => {
+  panel.style.setProperty('--panel-height', size.value + '%');
+});
+
+new ResizeObserver(() => map.invalidateSize({ debounceMoveend: true })).observe(map.getContainer());
+
+function popup(lines) {
+  const content = document.createElement('div');
+  for (const line of lines) {
+    const row = document.createElement('div');
+    row.textContent = line;
+    content.append(row);
+  }
+  return content;
+}
 
 document.getElementById('route-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  activeRequest?.abort();
+  const request = new AbortController();
+  activeRequest = request;
   const summary = document.getElementById('summary');
   summary.textContent = 'Planning…';
-  const params = new URLSearchParams(new FormData(e.target));
-  const resp = await fetch('/api/route/?' + params);
-  const data = await resp.json();
-  if (!resp.ok) { summary.textContent = 'Error: ' + data.error; return; }
-
+  panel.hidden = true;
   layer.clearLayers();
+  const params = new URLSearchParams(new FormData(e.target));
+  let data;
+  try {
+    const resp = await fetch('/api/route/?' + params, { signal: request.signal });
+    data = await resp.json();
+    if (request.signal.aborted) return;
+    if (!resp.ok) {
+      summary.textContent = data.error || 'Could not plan this route.';
+      return;
+    }
+  } catch {
+    if (!request.signal.aborted) summary.textContent = 'Could not load the route. Try again.';
+    return;
+  }
+
   const line = L.geoJSON(data.route.geometry, { style: { color: '#14213d', weight: 4 } }).addTo(layer);
   L.marker([data.start.latitude, data.start.longitude]).addTo(layer)
-    .bindPopup('Start: ' + data.start.name);
+    .bindPopup(popup(['Start: ' + data.start.name]));
   L.marker([data.finish.latitude, data.finish.longitude]).addTo(layer)
-    .bindPopup('Finish: ' + data.finish.name);
+    .bindPopup(popup(['Finish: ' + data.finish.name]));
   data.fuel_plan.stops.forEach((s, i) => {
     L.circleMarker([s.latitude, s.longitude], { radius: 8, color: '#b3001b', fillOpacity: 0.8 })
       .addTo(layer)
-      .bindPopup(`<b>Stop ${i + 1}: ${s.name}</b><br>${s.city}, ${s.state} · mile ${s.mile_marker}` +
-                 `<br>$${s.price_per_gallon}/gal · buy ${s.gallons_bought} gal · $${s.cost}`);
+      .bindPopup(popup([
+        `Stop ${i + 1}: ${s.name}`,
+        s.address,
+        `${s.city}, ${s.state} · mile ${s.mile_marker}`,
+        `$${s.price_per_gallon}/gal · buy ${s.gallons_bought} gal · $${s.cost.toFixed(2)}`,
+        s.coordinate_source === 'verified_station' ? 'Station location' : 'Approximate station location',
+      ]));
   });
-  map.fitBounds(line.getBounds(), { padding: [30, 30] });
-
-  const stops = data.fuel_plan.stops.map((s, i) =>
-    `  ${i + 1}. mile ${s.mile_marker} — ${s.name}, ${s.city}, ${s.state}: ` +
-    `$${s.price_per_gallon}/gal, buy ${s.gallons_bought} gal ($${s.cost})`).join('\n');
+  const source = data.fuel_plan.initial_fill_price_source;
+  const sourceDetails = source
+    ? ` Price from ${source.station_name}, ${source.city}, ${source.state} · ${source.distance_miles} mi away${source.used_nearest_fallback ? ' (nearest listed price)' : ''}.`
+    : '';
+  document.getElementById('fuel-initial').textContent =
+    `Initial fill: ${data.fuel_plan.initial_fill_gallons} gal for $${data.fuel_plan.initial_fill_cost.toFixed(2)}.${sourceDetails}`;
+  const stops = data.fuel_plan.stops.map((stop) => {
+    const item = document.createElement('li');
+    item.textContent = `Mile ${stop.mile_marker} — ${stop.name}, ${stop.city}, ${stop.state}`;
+    const price = document.createElement('span');
+    price.textContent = `$${stop.price_per_gallon}/gal · Buy ${stop.gallons_bought} gal · $${stop.cost.toFixed(2)}`;
+    item.append(price);
+    return item;
+  });
+  stopList.replaceChildren(...stops);
+  stopList.hidden = stops.length === 0;
+  document.getElementById('fuel-note').textContent = stops.length
+    ? 'Detour distances are estimates.'
+    : 'No en-route stops needed.';
+  const count = data.fuel_plan.stop_count;
+  panelHeading.textContent =
+    `${count} fuel ${count === 1 ? 'stop' : 'stops'} · $${data.fuel_plan.total_fuel_cost.toFixed(2)} total`;
   summary.textContent =
     `${data.route.distance_miles} miles · ${data.route.duration_hours} h driving · ` +
-    `${data.fuel_plan.stop_count} fuel stop(s)\n` +
-    `Total fuel: ${data.fuel_plan.total_gallons_bought} gal = $${data.fuel_plan.total_fuel_cost}` +
-    (stops ? `\n${stops}` : '\nNo en-route stops needed.') +
-    `\n(${data.meta.external_calls} external API call(s), ${data.meta.response_time_ms} ms)`;
+    `${data.fuel_plan.total_gallons_bought} gal purchased`;
+  panel.hidden = false;
+  fuelContent.scrollTop = 0;
+  map.invalidateSize();
+  map.fitBounds(line.getBounds(), { padding: [30, 30] });
 });
 </script>
 </body>
