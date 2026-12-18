@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
 
-from routing.services.geometry import haversine_miles, resample_polyline, simplify_polyline
+from routing.services.geometry import haversine_miles, resample_polyline
 from routing.services.stations import (
     InitialFuelQuote,
     Station,
@@ -29,10 +29,6 @@ class GeometryTests(SimpleTestCase):
         points, cumulative = resample_polyline(coords, step_miles=10)
         self.assertGreater(len(points), 20)
         self.assertAlmostEqual(cumulative[-1], 262, delta=5)
-
-    def test_zero_distance_line_retains_both_points(self):
-        coords = [(-87.63, 41.88), (-87.63, 41.88)]
-        self.assertEqual(simplify_polyline(coords), coords)
 
 
 class StationDataTests(SimpleTestCase):
@@ -119,7 +115,10 @@ class ApiTests(SimpleTestCase):
 
     def test_route_with_coordinates_uses_one_external_call(self):
         station = Station("1", "Example", "", "Chicago", "IL", 3, 41.88, -87.63)
-        fake_geometry = [(-87.63, 41.88), (-88.5, 40.5), (-89.5, 39.5), (-90.20, 38.63)]
+        fake_geometry = [
+            (-87.63, 41.88), (-87.63, 41.879), (-87.632, 41.879),
+            (-88.5, 40.5), (-89.5, 39.5), (-90.20, 38.63),
+        ]
         with (
             patch(
                 "routing.views.external.fetch_route",
@@ -137,6 +136,7 @@ class ApiTests(SimpleTestCase):
         self.assertEqual(mock_route.call_count, 1)
         self.assertEqual(data["meta"]["geocode_calls"], 0)
         self.assertEqual(data["route"]["geometry"]["type"], "LineString")
+        self.assertEqual(data["route"]["geometry"]["coordinates"], [list(point) for point in fake_geometry])
         self.assertEqual(data["vehicle"]["initial_fuel_gallons"], 50.0)
         self.assertEqual(data["fuel_plan"]["initial_fill_gallons"], 50.0)
         self.assertEqual(data["fuel_plan"]["initial_fill_cost"], 150.0)
@@ -152,6 +152,14 @@ class ApiTests(SimpleTestCase):
         resp = self.client.get("/api/health/")
         self.assertEqual(resp.status_code, 200)
         self.assertGreater(resp.json()["stations_loaded"], 5000)
+
+    def test_zero_distance_route_preserves_both_line_points(self):
+        location = "41.878,-87.630"
+        point = (-87.63, 41.878)
+        with patch("routing.views.external.fetch_route", return_value=(0, 0, [point, point], [])):
+            response = self.client.get("/api/route/", {"start": location, "finish": location})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["route"]["geometry"]["coordinates"], [list(point)] * 2)
 
     def test_missing_station_data_fails_health_and_skips_external_calls(self):
         with tempfile.TemporaryDirectory() as directory:

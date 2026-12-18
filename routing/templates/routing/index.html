@@ -224,7 +224,10 @@ document.getElementById('route-form').addEventListener('submit', async (e) => {
     return;
   }
 
-  const line = L.geoJSON(data.route.geometry, { style: { color: '#14213d', weight: 4 } }).addTo(layer);
+  const line = L.geoJSON(data.route.geometry, {
+    smoothFactor: 0,
+    style: { color: '#14213d', weight: 4 },
+  }).addTo(layer);
   L.marker([data.start.latitude, data.start.longitude]).addTo(layer)
     .bindPopup(popup(['Start: ' + data.start.name]));
   L.marker([data.finish.latitude, data.finish.longitude]).addTo(layer)

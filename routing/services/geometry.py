@@ -65,13 +65,3 @@ def project_onto_segment(lat, lon, a, b):
         frac = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length_sq))
     closest_x, closest_y = ax + frac * dx, ay + frac * dy
     return math.hypot(px - closest_x, py - closest_y), frac
-
-
-def simplify_polyline(coords, step_miles=2.0):
-    """Display geometry: resample to a point every ~2 miles.
-
-    OSRM returns tens of thousands of points cross-country; the map only
-    needs the shape. Candidate search still uses the full geometry.
-    """
-    points, _ = resample_polyline(coords, step_miles=step_miles)
-    return points if len(points) >= 2 else list(coords)

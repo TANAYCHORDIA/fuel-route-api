@@ -9,7 +9,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods
 from redis.exceptions import RedisError
 
-from .services import external, geometry as geometry_service, optimizer, stations
+from .services import external, optimizer, stations
 from .services.navigation import google_maps_legs
 
 
@@ -151,7 +151,7 @@ def route_api(request):
                 "directions": directions,
                 "geometry": {
                     "type": "LineString",
-                    "coordinates": [[lon, lat] for lon, lat in geometry_service.simplify_polyline(geometry)],
+                    "coordinates": geometry,
                 },
             },
             "vehicle": {
