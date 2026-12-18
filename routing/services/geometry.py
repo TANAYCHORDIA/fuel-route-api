@@ -2,6 +2,7 @@
 import math
 
 EARTH_RADIUS_MILES = 3958.7613
+METERS_PER_MILE = 1609.344
 
 
 def haversine_miles(lat1, lon1, lat2, lon2):

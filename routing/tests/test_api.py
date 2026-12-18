@@ -123,7 +123,7 @@ class ApiTests(SimpleTestCase):
         with (
             patch(
                 "routing.views.external.fetch_route",
-                return_value=(300.0, 4.5 * 3600, fake_geometry),
+                return_value=(300.0, 4.5 * 3600, fake_geometry, []),
             ) as mock_route,
             patch("routing.views.stations.initial_fuel_quote",
                   return_value=InitialFuelQuote(station, 0.2, False)),
@@ -215,6 +215,11 @@ class ApiTests(SimpleTestCase):
         route = {"code": "Ok", "routes": [{
             "distance": 300 * 1609.344, "duration": 16000,
             "geometry": {"coordinates": [[-87.63, 41.88], [-90.20, 38.63]]},
+            "legs": [{"steps": [
+                {"distance": 1000, "name": "South Street",
+                 "maneuver": {"type": "depart", "bearing_after": 180, "location": [-87.63, 41.88]}},
+                {"distance": 0, "maneuver": {"type": "arrive", "location": [-90.2, 38.63]}},
+            ]}],
         }]}
         params = {"start": "Chicago", "finish": "St. Louis"}
         with patch("routing.services.external._get_json", side_effect=[*places, route]) as upstream:
@@ -226,6 +231,9 @@ class ApiTests(SimpleTestCase):
         self.assertEqual(second.json()["meta"]["external_calls"], 0)
         self.assertEqual(second.json()["meta"]["cache_hits"], 3)
         self.assertEqual(upstream.call_count, 3)
+        self.assertIn("steps=true", upstream.call_args.args[0])
+        self.assertEqual(first.json()["route"]["directions"][0]["instruction"], "Head south on South Street")
+        self.assertEqual(second.json()["route"]["directions"], first.json()["route"]["directions"])
 
     def test_public_geocoding_returns_retryable_error_when_rate_slot_is_busy(self):
         with (

@@ -90,7 +90,7 @@ def route_api(request):
         stations.load_stations()
         start_lat, start_lon, start_name = external.geocode(start, stats)
         finish_lat, finish_lon, finish_name = external.geocode(finish, stats)
-        distance_miles, duration_seconds, geometry = external.fetch_route(
+        distance_miles, duration_seconds, geometry, directions = external.fetch_route(
             start_lat, start_lon, finish_lat, finish_lon, stats
         )
         candidates = stations.candidates_along_route(geometry, distance_miles, max_detour)
@@ -148,6 +148,7 @@ def route_api(request):
             "route": {
                 "distance_miles": _round(distance_miles, 1),
                 "duration_hours": _round(duration_seconds / 3600),
+                "directions": directions,
                 "geometry": {
                     "type": "LineString",
                     "coordinates": [[lon, lat] for lon, lat in geometry_service.simplify_polyline(geometry)],

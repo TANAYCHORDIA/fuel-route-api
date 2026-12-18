@@ -52,7 +52,18 @@ and visible attribution. The basemap requires a WebGL-capable browser and
 loads directly from OpenFreeMap. The route line and fuel stops remain
 available if the background fails to load. [OpenFreeMap quick start](https://openfreemap.org/quick_start/)
 
-## Open a trip in Google Maps
+## Follow a route
+
+Open **Driving directions** in the fuel panel to see the planned route's
+turns and fuel stops in order. Select any step to locate it on the map.
+These are trip instructions for the road route. For a fuel detour, use the
+listed address or highway exit because some station pins represent a town
+center. The planner does not track GPS or reroute while driving.
+
+The API includes the maneuver locations and distances in `route.directions`.
+Directions come from the same OSRM request as the route geometry.
+
+### Open a trip in Google Maps
 
 After planning a trip, open **Open in Google Maps** in the fuel panel.
 Google Maps opens the driving directions in the app when supported, or in

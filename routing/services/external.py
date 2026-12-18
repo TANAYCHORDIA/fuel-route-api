@@ -24,6 +24,8 @@ from django.conf import settings
 from django.core.cache import cache
 
 from .boundary import is_us_coordinate
+from .directions import route_directions
+from .geometry import METERS_PER_MILE
 
 _NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
 _COORD_RE = re.compile(rf"^\s*({_NUMBER})\s*,\s*({_NUMBER})\s*$")
@@ -132,8 +134,8 @@ def geocode(place, stats):
 
 
 def fetch_route(start_lat, start_lon, finish_lat, finish_lon, stats):
-    """One OSRM call -> (distance_miles, duration_seconds, [(lon, lat), ...])."""
-    cache_key = "route:v2:" + hashlib.sha256(
+    """Return distance, duration, coordinates and instructions from one call."""
+    cache_key = "route:v3:" + hashlib.sha256(
         f"{settings.OSRM_BASE_URL}|{start_lat},{start_lon};{finish_lat},{finish_lon}".encode()
     ).hexdigest()
     cached = cache.get(cache_key)
@@ -143,7 +145,7 @@ def fetch_route(start_lat, start_lon, finish_lat, finish_lon, stats):
 
     coords = f"{start_lon},{start_lat};{finish_lon},{finish_lat}"
     query = urllib.parse.urlencode(
-        {"overview": "full", "geometries": "geojson", "steps": "false"}
+        {"overview": "full", "geometries": "geojson", "steps": "true"}
     )
     stats["routing_calls"] += 1
     payload = _get_json(f"{settings.OSRM_BASE_URL}/route/v1/driving/{coords}?{query}", route=True)
@@ -153,7 +155,7 @@ def fetch_route(start_lat, start_lon, finish_lat, finish_lon, stats):
         if payload["code"] != "Ok":
             raise ValueError
         route = payload["routes"][0]
-        distance = float(route["distance"]) / 1609.344
+        distance = float(route["distance"]) / METERS_PER_MILE
         duration = float(route["duration"])
         geometry = [(float(lon), float(lat)) for lon, lat in route["geometry"]["coordinates"]]
         if not (
@@ -165,6 +167,6 @@ def fetch_route(start_lat, start_lon, finish_lat, finish_lon, stats):
             raise ValueError
     except (IndexError, KeyError, TypeError, ValueError, OverflowError) as exc:
         raise UpstreamError("The routing service returned an invalid route.") from exc
-    result = (distance, duration, geometry)
+    result = (distance, duration, geometry, route_directions(route.get("legs", [])))
     cache.set(cache_key, result, timeout=settings.EXTERNAL_CACHE_SECONDS)
     return result

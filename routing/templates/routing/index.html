@@ -35,6 +35,11 @@
   #fuel-toggle { padding: 5px 10px; border: 1px solid #8a98ad; background: #fff; color: inherit; white-space: nowrap; }
   #fuel-content { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 16px; font-size: 14px; }
   #fuel-content p, #fuel-content ol { margin: 8px 0; }
+  #driving-directions { margin: 8px 0; }
+  #driving-directions summary { font-weight: 600; cursor: pointer; }
+  #direction-steps { padding-inline-start: 24px; }
+  #direction-steps li { margin: 4px 0; }
+  #direction-steps button { background: transparent; color: #174e91; text-decoration: underline; text-align: left; padding: 5px 0; }
   #google-maps-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   #google-maps-links a { padding: 5px 9px; border: 1px solid #8a98ad; border-radius: 5px; color: #174e91; overflow-wrap: anywhere; }
   #fuel-stops { padding-inline-start: 22px; }
@@ -63,6 +68,11 @@
       </label>
     </div>
     <div id="fuel-content" tabindex="0" role="region" aria-labelledby="fuel-heading">
+      <details id="driving-directions">
+        <summary>Driving directions</summary>
+        <p id="directions-note"></p>
+        <ol id="direction-steps"></ol>
+      </details>
       <nav aria-label="Google Maps directions">
         <div id="google-maps-links"></div>
         <p id="google-maps-note"></p>
@@ -101,6 +111,7 @@ addBasemap();
 
 let layer = L.layerGroup().addTo(map);
 let activeRequest;
+let selectedDirection;
 
 const panel = document.getElementById('fuel-panel');
 const panelHeading = document.getElementById('fuel-heading');
@@ -111,6 +122,43 @@ const fuelContent = document.getElementById('fuel-content');
 const stopList = document.getElementById('fuel-stops');
 const navigationLinks = document.getElementById('google-maps-links');
 const navigationNote = document.getElementById('google-maps-note');
+const directionsPanel = document.getElementById('driving-directions');
+const directionsNote = document.getElementById('directions-note');
+const directionSteps = document.getElementById('direction-steps');
+
+function renderDirections(directions, stops) {
+  directionsPanel.open = false;
+  directionsNote.textContent = directions.length
+    ? 'Select a step to see it on the map. Fuel stops are marked by their route mile. Follow the listed address or exit for the detour.'
+    : 'Driving instructions are unavailable for this route.';
+  const instructions = directions.map((step) => ({
+    ...step,
+    text: step.distance_miles ? `${step.instruction} · then ${step.distance_miles} mi` : step.instruction,
+  }));
+  for (const stop of stops) {
+    const location = [stop.address, stop.city, stop.state].filter(Boolean).join(', ');
+    const approximate = stop.coordinate_source === 'verified_station' ? '' : ' · approximate map pin';
+    instructions.push({
+      ...stop,
+      text: `Fuel stop near mile ${stop.mile_marker}: ${stop.name} · ${location}${approximate}`,
+    });
+  }
+  instructions.sort((first, second) => first.mile_marker - second.mile_marker);
+  directionSteps.replaceChildren(...instructions.map((step) => {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = step.text;
+    button.addEventListener('click', () => {
+      if (selectedDirection) layer.removeLayer(selectedDirection);
+      const location = [step.latitude, step.longitude];
+      selectedDirection = L.circleMarker(location, { radius: 9, color: '#1b5daa', weight: 3 }).addTo(layer);
+      map.setView(location, 15);
+    });
+    item.append(button);
+    return item;
+  }));
+}
 
 function renderNavigation(legs) {
   navigationLinks.replaceChildren(...legs.map((leg, index) => {
@@ -160,6 +208,7 @@ document.getElementById('route-form').addEventListener('submit', async (e) => {
   summary.textContent = 'Planning…';
   panel.hidden = true;
   layer.clearLayers();
+  selectedDirection = null;
   const params = new URLSearchParams(new FormData(e.target));
   let data;
   try {
@@ -210,6 +259,7 @@ document.getElementById('route-form').addEventListener('submit', async (e) => {
   document.getElementById('fuel-note').textContent = stops.length
     ? 'Detour distances are estimates.'
     : 'No en-route stops needed.';
+  renderDirections(data.route.directions || [], data.fuel_plan.stops);
   renderNavigation(data.navigation.google_maps_legs);
   const count = data.fuel_plan.stop_count;
   panelHeading.textContent =
